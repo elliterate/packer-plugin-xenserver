@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"github.com/hashicorp/packer-plugin-sdk/multistep"
+	sdknet "github.com/hashicorp/packer-plugin-sdk/net"
 	"github.com/hashicorp/packer-plugin-sdk/packer"
 )
 
@@ -26,7 +27,7 @@ import (
 type StepHTTPServer struct {
 	Chan chan<- string
 
-	l net.Listener
+	l *sdknet.Listener
 }
 
 type IPSnooper struct {
@@ -52,27 +53,29 @@ func (s *StepHTTPServer) Run(ctx context.Context, state multistep.StateBag) mult
 	config := state.Get("commonconfig").(CommonConfig)
 	ui := state.Get("ui").(packer.Ui)
 
-	var httpPort uint = 0
 	if config.HTTPDir == "" {
-		// the packer provision steps assert this type is an int
-		// so this cannot be a uint like the rest of the code
-		state.Put("http_port", int(httpPort))
+		state.Put("http_port", 0)
 		return multistep.ActionContinue
 	}
 
-	s.l, httpPort = FindPort(config.HTTPPortMin, config.HTTPPortMax)
+	// Find an available TCP port for our HTTP server
+	var err error
+	s.l, err = sdknet.ListenRangeConfig{
+		Min: int(config.HTTPPortMin),
+		Max: int(config.HTTPPortMax),
+	}.Listen(ctx)
 
-	if s.l == nil || httpPort == 0 {
+	if err != nil {
 		ui.Error("Error: unable to find free HTTP server port. Try providing a larger range [http_port_min, http_port_max]")
 		return multistep.ActionHalt
 	}
 
-	ui.Say(fmt.Sprintf("Starting HTTP server on port %d", httpPort))
+	ui.Say(fmt.Sprintf("Starting HTTP server on port %d", s.l.Port))
 
 	// Start the HTTP server and run it in the background
 	fileServer := http.FileServer(http.Dir(config.HTTPDir))
 	server := &http.Server{
-		Addr: fmt.Sprintf(":%d", httpPort),
+		Addr: fmt.Sprintf(":%d", s.l.Port),
 		Handler: IPSnooper{
 			ch:      s.Chan,
 			handler: fileServer,
@@ -81,9 +84,7 @@ func (s *StepHTTPServer) Run(ctx context.Context, state multistep.StateBag) mult
 	go server.Serve(s.l)
 
 	// Save the address into the state so it can be accessed in the future
-	// the packer provision steps assert this type is an int
-	// so this cannot be a uint like the rest of the code
-	state.Put("http_port", int(httpPort))
+	state.Put("http_port", s.l.Port)
 
 	return multistep.ActionContinue
 }

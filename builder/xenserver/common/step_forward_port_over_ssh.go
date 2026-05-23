@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/hashicorp/packer-plugin-sdk/multistep"
+	"github.com/hashicorp/packer-plugin-sdk/net"
 	"github.com/hashicorp/packer-plugin-sdk/packer"
 )
 
@@ -25,13 +26,17 @@ func (self *StepForwardPortOverSSH) Run(ctx context.Context, state multistep.Sta
 
 	// Find a free local port:
 
-	l, sshHostPort := FindPort(self.HostPortMin, self.HostPortMax)
+	l, err := net.ListenRangeConfig{
+		Min: int(self.HostPortMin),
+		Max: int(self.HostPortMax),
+	}.Listen(ctx)
 
-	if l == nil || sshHostPort == 0 {
+	if err != nil {
 		ui.Error("Error: unable to find free host port. Try providing a larger range [host_port_min, host_port_max]")
 		return multistep.ActionHalt
 	}
 
+	sshHostPort := l.Port
 	ui.Say(fmt.Sprintf("Creating a local port forward over SSH on local port %d", sshHostPort))
 
 	hostAddress, _ := state.Get("ssh_address").(string)
